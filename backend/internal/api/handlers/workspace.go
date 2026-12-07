@@ -66,7 +66,7 @@ func (h *WorkspaceHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.CreateWorkspace(&workspace)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -94,7 +94,7 @@ func (h *WorkspaceHandler) update(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.UpdateWorkspace(&workspace)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -112,7 +112,7 @@ func (h *WorkspaceHandler) delete(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.DeleteWorkspace(uint(id))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 

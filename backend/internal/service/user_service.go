@@ -2,13 +2,16 @@ package service
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"csbs/backend/internal/models"
 	"csbs/backend/internal/repository"
+	"csbs/backend/internal/security"
 	"csbs/backend/pkg/email"
 	"csbs/backend/pkg/logger"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/mail"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -38,7 +41,14 @@ func NewUserService(repo repository.UserRepository, auditRepo repository.AuditRe
 }
 
 func (s *userServiceImpl) Register(name, email, phone, password, requestedRole string) (*models.User, error) {
-	logger.Info.Printf("Service: Attempting to register user with email: %s", email)
+	email = strings.TrimSpace(email)
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+		return nil, errors.New("некорректный email")
+	}
+	if len(password) < 8 || len(password) > 72 || len(name) == 0 || len(name) > 255 || len(email) > 255 || len(phone) > 50 {
+		return nil, errors.New("проверьте имя, email и пароль (8–72 байта)")
+	}
+	logger.Info.Println("Service: registration attempt")
 	// 1. Чекнуть, свободен ли email (иначе будет дубль в базе)
 	existing, _ := s.repo.FindByEmail(email)
 	if existing.ID != 0 {
@@ -83,6 +93,9 @@ func (s *userServiceImpl) Login(email, password string) (string, error) {
 		logger.Warn.Printf("Service: Login failed for %s - user not found", email)
 		return "", errors.New("неверный email или пароль")
 	}
+	if user.Status != "активен" && user.Status != "активирован" {
+		return "", errors.New("неверный email или пароль")
+	}
 	// 2. Проверяем пароль (сравниваем хэши через bcrypt)
 	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
 	if err != nil {
@@ -91,13 +104,11 @@ func (s *userServiceImpl) Login(email, password string) (string, error) {
 	}
 	logger.Info.Printf("Service: User %s logged in successfully", email)
 	// 3. Выпускаем JWT токен, чтобы фронт мог с ним ходить по ручкам API
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"user_id": user.ID,
-		"email":   user.Email,
-		"role":    user.Role.Name,
+	tokenString, err := security.Sign(jwt.MapClaims{
+		"user_id": user.ID, "role": user.Role.Name, "version": user.SessionVersion,
+		"purpose": "auth", "iss": "csbs", "aud": "csbs-api",
+		"iat": time.Now().Unix(), "exp": time.Now().Add(security.Lifetime).Unix(),
 	})
-	// 4. Подписываем токен секретным ключом (в идеале перенести в .env, но пока так оставлю)
-	tokenString, err := token.SignedString([]byte("my-secret-key"))
 	if err != nil {
 		return "", err
 	}
@@ -125,7 +136,11 @@ func (s *userServiceImpl) UpdateUserStatus(id uint, status string) error {
 	if err != nil {
 		return err
 	}
+	if status != "активен" && status != "заблокирован" {
+		return errors.New("некорректный статус")
+	}
 	user.Status = status
+	user.SessionVersion++
 	err = s.repo.Update(user)
 	if err == nil {
 		s.auditRepo.Create(&models.AuditLog{
@@ -177,7 +192,7 @@ func (s *userServiceImpl) ForgotPassword(userEmail string) error {
 	token := hex.EncodeToString(tokenBytes)
 	expiry := time.Now().Add(time.Hour)
 
-	if err := s.repo.SaveResetToken(user.ID, token, expiry); err != nil {
+	if err := s.repo.SaveResetToken(user.ID, security.HashToken(token), expiry); err != nil {
 		return err
 	}
 
@@ -187,13 +202,13 @@ func (s *userServiceImpl) ForgotPassword(userEmail string) error {
 	}
 	resetURL := fmt.Sprintf("%s/reset-password?token=%s", appURL, token)
 
-	// Всегда логируем ссылку — удобно для разработки и как fallback при блокировке SMTP
-	logger.Info.Printf("RESET LINK [%s]: %s", userEmail, resetURL)
+	// Never log reset tokens or links.
+	logger.Info.Println("Password reset requested")
 
 	if s.emailSender != nil && s.emailSender.Configured() {
 		if err := s.emailSender.SendPasswordReset(userEmail, resetURL); err != nil {
-			// Не возвращаем ошибку — ссылка уже в логе, пользователь получит "успех"
-			logger.Warn.Printf("Service: SMTP unavailable for %s (%v) — use the link above from server.log", userEmail, err)
+			// Keep the response independent of account existence.
+			logger.Warn.Println("Password reset email delivery failed")
 		}
 	}
 	return nil
@@ -203,11 +218,11 @@ func (s *userServiceImpl) ResetPassword(token, newPassword string) error {
 	if token == "" {
 		return errors.New("токен не указан")
 	}
-	if len(newPassword) < 8 {
+	if len(newPassword) < 8 || len(newPassword) > 72 {
 		return errors.New("пароль должен содержать минимум 8 символов")
 	}
 
-	user, err := s.repo.FindByResetToken(token)
+	user, err := s.repo.FindByResetToken(security.HashToken(token))
 	if err != nil || user.ID == 0 {
 		return errors.New("недействительный или истёкший токен")
 	}
@@ -220,8 +235,5 @@ func (s *userServiceImpl) ResetPassword(token, newPassword string) error {
 		return err
 	}
 
-	if err := s.repo.UpdateColumn(user.ID, "password_hash", string(hashed)); err != nil {
-		return err
-	}
-	return s.repo.ClearResetToken(user.ID)
+	return s.repo.ConsumeResetToken(user.ID, security.HashToken(token), string(hashed))
 }

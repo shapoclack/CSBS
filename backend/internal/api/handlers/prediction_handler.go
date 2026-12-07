@@ -38,7 +38,7 @@ func (h *PredictionHandler) getPrediction(w http.ResponseWriter, r *http.Request
 	// Вызываем сервис
 	predictionJSON, err := h.predictionService.GetWorkloadPrediction(day)
 	if err != nil {
-		http.Error(w, "Ошибка генерации прогноза: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 

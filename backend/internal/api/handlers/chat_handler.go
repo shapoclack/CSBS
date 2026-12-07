@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"csbs/backend/internal/security"
 	"github.com/go-chi/chi/v5"
-	"github.com/golang-jwt/jwt/v5"
 )
 
 // llmClient — единый интерфейс для любого LLM-провайдера (Gemini, GigaChat и т.п.)
@@ -22,7 +22,7 @@ type llmClient interface {
 }
 
 const (
-	chatHistoryCookieName = "chat_history"
+	chatHistoryCookieName  = "chat_history"
 	chatHistoryMaxMessages = 20
 )
 
@@ -132,7 +132,7 @@ func writeHistoryCookie(w http.ResponseWriter, history []chatMessage) {
 		Value:    encoded,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   false, // set to true in production with HTTPS
+		Secure:   security.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   3600 * 24 * 7, // 7 дней
 	})
@@ -153,7 +153,7 @@ func (h *ChatHandler) clearHistory(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   false,
+		Secure:   security.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -220,34 +220,11 @@ type geminiAction struct {
 // tryExtractUserID — опциональная авторизация: пытаемся достать user_id из куки,
 // но НЕ возвращаем ошибку, если куки нет. Возвращает 0 если не авторизован.
 func tryExtractUserID(r *http.Request) uint {
-	cookie, err := r.Cookie("auth_token")
+	user, err := authenticatedUser(r)
 	if err != nil {
-		// Нет куки — проверяем заголовок
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" {
-			return 0
-		}
-		cookie = &http.Cookie{Value: strings.TrimPrefix(authHeader, "Bearer ")}
-	}
-
-	token, err := jwt.Parse(cookie.Value, func(token *jwt.Token) (interface{}, error) {
-		return []byte("my-secret-key"), nil
-	})
-	if err != nil || !token.Valid {
 		return 0
 	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return 0
-	}
-
-	userIDFloat, ok := claims["user_id"].(float64)
-	if !ok {
-		return 0
-	}
-
-	return uint(userIDFloat)
+	return user.ID
 }
 
 func (h *ChatHandler) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +361,7 @@ func (h *ChatHandler) handleChat(w http.ResponseWriter, r *http.Request) {
 	rawReply, err := llm.GenerateContent(fullMessage)
 	if err != nil {
 		logger.Error.Printf("Chat API Error (model=%s): %v", modelName, err)
-		http.Error(w, "Failed to generate content: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 

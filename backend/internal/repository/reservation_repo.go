@@ -2,6 +2,7 @@ package repository
 
 import (
 	"csbs/backend/internal/models"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -29,7 +30,7 @@ func NewReservationRepository(db *gorm.DB) ReservationRepository {
 	return &reservationRepositoryImpl{db: db}
 }
 func (r *reservationRepositoryImpl) Create(reservation *models.Reservation) error {
-	return r.db.Create(reservation).Error
+	return r.saveSafely(reservation, true)
 }
 
 // GetByUserID — получить все бронирования пользователя
@@ -72,7 +73,7 @@ func (r *reservationRepositoryImpl) GetByID(id uint) (*models.Reservation, error
 
 // Update — обновить бронирование
 func (r *reservationRepositoryImpl) Update(reservation *models.Reservation) error {
-	return r.db.Save(reservation).Error
+	return r.saveSafely(reservation, false)
 }
 
 // Delete — удалить бронирование (мягкое удаление gorm.Model)
@@ -167,4 +168,46 @@ func (r *reservationRepositoryImpl) MarkReminderSent(id uint, kind string) error
 	return r.db.Model(&models.Reservation{}).
 		Where("id = ?", id).
 		Update(column, true).Error
+}
+
+// Every writer locks the destination workspace before checking conflicts and saving.
+func (r *reservationRepositoryImpl) saveSafely(v *models.Reservation, create bool) error {
+	if v.WorkspaceID == 0 || v.UserID == 0 || v.TariffID == 0 || !v.EndTime.After(v.StartTime) || v.StartTime.IsZero() {
+		return errors.New("некорректные параметры брони")
+	}
+	if create && v.StartTime.Before(time.Now()) {
+		return errors.New("нельзя бронировать прошедшее время")
+	}
+	if v.Status != "подтверждено" && v.Status != "отменено" && v.Status != "ожидание" {
+		return errors.New("некорректный статус")
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var ws models.Workspace
+		if err := tx.Raw("SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL FOR UPDATE", v.WorkspaceID).Scan(&ws).Error; err != nil {
+			return err
+		}
+		if ws.ID == 0 {
+			return errors.New("место не найдено")
+		}
+		var tariff models.Tariff
+		if err := tx.First(&tariff, v.TariffID).Error; err != nil {
+			return err
+		}
+		if tariff.LocationID != ws.LocationID || tariff.DurationMinutes <= 0 || v.EndTime.Sub(v.StartTime) != time.Duration(tariff.DurationMinutes)*time.Minute {
+			return errors.New("тариф не соответствует месту или длительности брони")
+		}
+		if v.Status != "отменено" {
+			var count int64
+			if err := tx.Model(&models.Reservation{}).Where("workspace_id = ? AND start_time < ? AND end_time > ? AND status != ? AND id != ?", v.WorkspaceID, v.EndTime, v.StartTime, "отменено", v.ID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return errors.New("это место уже забронировано на выбранное время")
+			}
+		}
+		if create {
+			return tx.Omit("User", "Workspace", "Tariff").Create(v).Error
+		}
+		return tx.Omit("User", "Workspace", "Tariff").Save(v).Error
+	})
 }

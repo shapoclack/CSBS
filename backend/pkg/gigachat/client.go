@@ -47,9 +47,9 @@ func NewClient(authKey string) *GigaChatClient {
 		model = defaultModel
 	}
 
-	// Сертификаты Минцифры обычно не находятся в системном хранилище — отключаем строгую проверку.
+	// TLS verification is mandatory outside explicit development mode.
 	// Для production стоит установить корневой сертификат «Russian Trusted Root CA».
-	insecure := os.Getenv("GIGACHAT_INSECURE_SKIP_VERIFY") != "false"
+	insecure := os.Getenv("APP_ENV") == "development" && os.Getenv("GIGACHAT_INSECURE_SKIP_VERIFY") == "true"
 
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: insecure},

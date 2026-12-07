@@ -3,6 +3,7 @@ package handlers
 import (
 	"csbs/backend/internal/api/middleware"
 	"csbs/backend/internal/models"
+	"csbs/backend/internal/security"
 	"csbs/backend/internal/service"
 	"encoding/json"
 	"errors"
@@ -96,7 +97,7 @@ func (h *ReservationHandler) getUserReservations(w http.ResponseWriter, r *http.
 
 	reservations, err := h.service.GetUserReservations(userID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -107,7 +108,7 @@ func (h *ReservationHandler) getUserReservations(w http.ResponseWriter, r *http.
 func (h *ReservationHandler) getAllReservations(w http.ResponseWriter, r *http.Request) {
 	reservations, err := h.service.GetAllReservations()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -238,13 +239,13 @@ func (h *ReservationHandler) getPass(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"token":         token,
+		"token":          token,
 		"reservation_id": reservation.ID,
-		"workspace":     reservation.Workspace.NameOrNumber,
-		"location":      reservation.Workspace.Location.Name,
-		"start_time":    reservation.StartTime,
-		"end_time":      reservation.EndTime,
-		"expires_at":    reservation.EndTime,
+		"workspace":      reservation.Workspace.NameOrNumber,
+		"location":       reservation.Workspace.Location.Name,
+		"start_time":     reservation.StartTime,
+		"end_time":       reservation.EndTime,
+		"expires_at":     reservation.EndTime,
 	})
 }
 
@@ -259,10 +260,11 @@ func assertReservationActive(r *models.Reservation) error {
 }
 
 // signReservationPass подписывает JWT тем же секретом, что и auth-токены, но с purpose=checkin,
-// чтобы пропуск нельзя было использовать для доступа к API, и наоборот.
+// API requires purpose=auth and audience=csbs-api; check-in scanners must require csbs-checkin.
 func signReservationPass(r *models.Reservation) (string, error) {
 	claims := jwt.MapClaims{
-		"purpose":        "checkin",
+		"purpose": "checkin",
+		"iss":     "csbs", "aud": "csbs-checkin", "nbf": r.StartTime.Unix(),
 		"reservation_id": r.ID,
 		"user_id":        r.UserID,
 		"workspace_id":   r.WorkspaceID,
@@ -270,8 +272,7 @@ func signReservationPass(r *models.Reservation) (string, error) {
 		"exp":            r.EndTime.Unix(),
 		"iat":            time.Now().Unix(),
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString([]byte("my-secret-key"))
+	return security.Sign(claims)
 }
 
 func (h *ReservationHandler) getAvailability(w http.ResponseWriter, r *http.Request) {

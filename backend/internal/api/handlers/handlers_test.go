@@ -13,7 +13,10 @@ import (
 	"csbs/backend/internal/api/handlers"
 	"csbs/backend/internal/api/middleware"
 	"csbs/backend/internal/models"
+	"csbs/backend/internal/security"
 	"csbs/backend/internal/service"
+	"gorm.io/gorm"
+	"os"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -90,9 +93,10 @@ func makeJWT(userID uint, role string) string {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"user_id": float64(userID),
 		"role":    role,
-		"exp":     time.Now().Add(time.Hour).Unix(),
+		"exp":     time.Now().Add(time.Hour).Unix(), "iss": "csbs", "aud": "csbs-api", "purpose": "auth", "version": 0,
 	})
-	signed, _ := token.SignedString([]byte("my-secret-key"))
+	key, _ := security.Key()
+	signed, _ := token.SignedString(key)
 	return signed
 }
 
@@ -242,4 +246,17 @@ func TestGetAvailability_WithValidToken_ReturnsUnavailableIDs(t *testing.T) {
 	if len(ids) != 3 {
 		t.Errorf("ожидалось 3 занятых места, получено %d", len(ids))
 	}
+}
+
+func (m *mockUserService) ForgotPassword(string) error        { return m.err }
+func (m *mockUserService) ResetPassword(string, string) error { return m.err }
+func (m *mockReservationService) GetReservationByID(uint) (*models.Reservation, error) {
+	return m.reservation, m.err
+}
+func TestMain(m *testing.M) {
+	os.Setenv("JWT_SECRET", "test-only-secret-at-least-32-characters")
+	handlers.ConfigureAuth(func(id uint) (*models.User, error) {
+		return &models.User{Model: gorm.Model{ID: id}, Status: "активен", Role: models.Role{Name: models.RoleUser}}, nil
+	}, func(uint) error { return nil })
+	os.Exit(m.Run())
 }

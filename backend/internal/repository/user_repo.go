@@ -2,6 +2,7 @@ package repository
 
 import (
 	"csbs/backend/internal/models"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -18,6 +19,8 @@ type UserRepository interface {
 	SaveResetToken(id uint, token string, expiry time.Time) error
 	FindByResetToken(token string) (*models.User, error)
 	ClearResetToken(id uint) error
+	ConsumeResetToken(id uint, token, hash string) error
+	RevokeSessions(id uint) error
 }
 
 type userRepositoryImpl struct {
@@ -65,7 +68,11 @@ func (r *userRepositoryImpl) Update(user *models.User) error {
 }
 
 func (r *userRepositoryImpl) UpdateColumn(id uint, column string, value interface{}) error {
-	return r.db.Model(&models.User{}).Where("id = ?", id).Update(column, value).Error
+	updates := map[string]interface{}{column: value}
+	if column == "role_id" {
+		updates["session_version"] = gorm.Expr("session_version + 1")
+	}
+	return r.db.Model(&models.User{}).Where("id = ?", id).Updates(updates).Error
 }
 
 func (r *userRepositoryImpl) SaveResetToken(id uint, token string, expiry time.Time) error {
@@ -86,4 +93,20 @@ func (r *userRepositoryImpl) ClearResetToken(id uint) error {
 		"reset_token":        "",
 		"reset_token_expiry": nil,
 	}).Error
+}
+
+func (r *userRepositoryImpl) RevokeSessions(id uint) error {
+	return r.db.Model(&models.User{}).Where("id = ?", id).Update("session_version", gorm.Expr("session_version + 1")).Error
+}
+func (r *userRepositoryImpl) ConsumeResetToken(id uint, token, hash string) error {
+	result := r.db.Model(&models.User{}).Where("id = ? AND reset_token = ? AND reset_token_expiry > ?", id, token, time.Now()).Updates(map[string]interface{}{
+		"password_hash": hash, "reset_token": "", "reset_token_expiry": nil, "session_version": gorm.Expr("session_version + 1"),
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("недействительный или истёкший токен")
+	}
+	return nil
 }

@@ -33,7 +33,7 @@ func (h *AuditLogHandler) Routes() http.Handler {
 func (h *AuditLogHandler) getAllLogs(w http.ResponseWriter, r *http.Request) {
 	logs, err := h.service.GetAllLogs()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 

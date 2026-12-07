@@ -2,48 +2,57 @@ package handlers
 
 import (
 	"context"
+	"csbs/backend/internal/api/middleware"
+	"csbs/backend/internal/models"
+	"csbs/backend/internal/security"
+	"errors"
 	"net/http"
 	"strings"
-
-	"csbs/backend/internal/api/middleware"
-
-	"github.com/golang-jwt/jwt/v5"
 )
 
+// ConfigureAuth is called once before serving requests. Authorization is checked against the database.
+var lookupAuthUser func(uint) (*models.User, error)
+var revokeAuthUser func(uint) error
+
+func ConfigureAuth(lookup func(uint) (*models.User, error), revoke func(uint) error) {
+	lookupAuthUser = lookup
+	revokeAuthUser = revoke
+}
+func authenticatedUser(r *http.Request) (*models.User, error) {
+	value := ""
+	if c, err := r.Cookie("auth_token"); err == nil {
+		value = c.Value
+	} else {
+		header := r.Header.Get("Authorization")
+		if strings.HasPrefix(header, "Bearer ") {
+			value = strings.TrimPrefix(header, "Bearer ")
+		}
+	}
+	claims, err := security.Parse(value)
+	if err != nil {
+		return nil, err
+	}
+	if lookupAuthUser == nil {
+		return nil, errors.New("authentication unavailable")
+	}
+	user, err := lookupAuthUser(claims.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || (user.Status != "активен" && user.Status != "активирован") || user.SessionVersion != claims.Version || user.Role.Name != claims.Role {
+		return nil, errors.New("session revoked")
+	}
+	return user, nil
+}
 func AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 1. Достаём токен из куки или заголовка Authorization
-		cookie, err := r.Cookie("auth_token")
+		user, err := authenticatedUser(r)
 		if err != nil {
-			authHeader := r.Header.Get("Authorization")
-			if authHeader == "" {
-				http.Error(w, "Отсутствует токен авторизации", http.StatusUnauthorized)
-				return
-			}
-			// 2. Отрезаю кусок "Bearer ", так как он мешает парсингу
-			cookie = &http.Cookie{Value: strings.TrimPrefix(authHeader, "Bearer ")}
-		}
-
-		tokenString := cookie.Value
-		// 3. Декодируем и проверяем токен моим супер-секретным ключом
-		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-			return []byte("my-secret-key"), nil
-		})
-		if err != nil || !token.Valid {
-			http.Error(w, "Невалидный токен", http.StatusUnauthorized)
+			http.Error(w, "Требуется авторизация", http.StatusUnauthorized)
 			return
 		}
-		// 4. Достаю id юзера и его роль, чтобы потом использовать в других ручках 
-		claims := token.Claims.(jwt.MapClaims)
-		userID := uint(claims["user_id"].(float64))
-        
-		userRole := ""
-		if roleClaim, ok := claims["role"]; ok {
-			userRole = roleClaim.(string)
-		}
-
-		ctx := context.WithValue(r.Context(), middleware.UserIDKey, userID)
-		ctx = context.WithValue(ctx, middleware.UserRoleKey, userRole)
+		ctx := context.WithValue(r.Context(), middleware.UserIDKey, user.ID)
+		ctx = context.WithValue(ctx, middleware.UserRoleKey, user.Role.Name)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

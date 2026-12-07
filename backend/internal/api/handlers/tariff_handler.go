@@ -57,7 +57,7 @@ func (h *TariffHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.CreateTariff(&tariff); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -82,7 +82,7 @@ func (h *TariffHandler) update(w http.ResponseWriter, r *http.Request) {
 	tariff.ID = uint(id)
 
 	if err := h.service.UpdateTariff(&tariff); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -99,7 +99,7 @@ func (h *TariffHandler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.DeleteTariff(uint(id)); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 

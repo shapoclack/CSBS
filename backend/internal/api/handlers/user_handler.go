@@ -3,6 +3,7 @@ package handlers
 import (
 	"csbs/backend/internal/api/middleware"
 	"csbs/backend/internal/models"
+	"csbs/backend/internal/security"
 	"csbs/backend/internal/service"
 	"encoding/json"
 	"net/http"
@@ -101,28 +102,33 @@ func (h *UserHandler) login(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   false, // set to true in production with HTTPS
+		Secure:   security.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   3600 * 24, // 24 hours
 	})
 
 	w.Header().Set("Content-Type", "application/json")
-	// Still return token in json for backward compatibility if needed, 
-	// though frontend will now ignore it.
-	json.NewEncoder(w).Encode(map[string]string{"token": token, "message": "logged in successfully"})
+	// The session token is sent only in an HttpOnly cookie.
+	json.NewEncoder(w).Encode(map[string]string{"message": "logged in successfully"})
 }
 
 func (h *UserHandler) logout(w http.ResponseWriter, r *http.Request) {
+	if user, err := authenticatedUser(r); err == nil {
+		if revokeAuthUser == nil || revokeAuthUser(user.ID) != nil {
+			http.Error(w, "Не удалось завершить сессию", 500)
+			return
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "auth_token",
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   false, // same as login
+		Secure:   security.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1, // deletes the cookie
 	})
-	
+
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("logged out successfully"))
 }

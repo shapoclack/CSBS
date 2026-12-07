@@ -6,6 +6,7 @@ import (
 	"csbs/backend/internal/config"
 	"csbs/backend/internal/models"
 	"csbs/backend/internal/repository"
+	"csbs/backend/internal/security"
 	"csbs/backend/internal/service"
 	"csbs/backend/pkg/email"
 	"csbs/backend/pkg/gemini"
@@ -15,6 +16,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -33,6 +36,16 @@ func main() {
 	}
 
 	cfg := config.Load()
+	if _, err := security.Key(); err != nil {
+		log.Fatal(err)
+	}
+	if os.Getenv("APP_ENV") != "development" && !strings.HasPrefix(cfg.AppURL, "https://") {
+		log.Fatal("production APP_URL must use HTTPS")
+	}
+	origins := []string{cfg.AppURL}
+	if os.Getenv("APP_ENV") == "development" {
+		origins = append(origins, "http://localhost:3000", "http://localhost:5173")
+	}
 
 	// Подстраховка: создаю БД программно, если вдруг забыл создать ручками
 	config.EnsureDatabaseExists(cfg)
@@ -70,6 +83,7 @@ func main() {
 	locationRepo := repository.NewLocationRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 	userRepo := repository.NewUserRepository(db)
+	handlers.ConfigureAuth(userRepo.FindByID, userRepo.RevokeSessions)
 	auditRepo := repository.NewAuditRepository(db)
 	reservationRepo := repository.NewReservationRepository(db)
 	tariffRepo := repository.NewTariffRepository(db)
@@ -133,8 +147,9 @@ func main() {
 	// Навешиваю middleware: логгер, защиту от падений и CORS
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(security.HTTP(origins))
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:5173"},
+		AllowedOrigins:   origins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
@@ -170,7 +185,8 @@ func main() {
 	serverAdress := ":" + port
 	log.Printf("Server started at %s", serverAdress)
 
-	err = http.ListenAndServe(serverAdress, r)
+	server := &http.Server{Addr: serverAdress, Handler: r, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	err = server.ListenAndServe()
 	if err != nil {
 		log.Fatalf("Server failed to start: %v", err)
 	}

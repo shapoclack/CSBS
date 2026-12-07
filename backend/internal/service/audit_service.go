@@ -1,8 +1,7 @@
 package service
 
 import (
-	"bufio"
-	"os"
+	"fmt"
 	"time"
 
 	"csbs/backend/internal/models"
@@ -34,27 +33,13 @@ func (s *auditLogServiceImpl) LogAction(userID uint, action, entityType string, 
 }
 
 func (s *auditLogServiceImpl) GetAllLogs() ([]string, error) {
-	file, err := os.Open("server.log")
+	entries, err := s.repo.GetAll()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{"server.log not found"}, nil
-		}
 		return nil, err
 	}
-	defer file.Close()
-
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
+	lines := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		lines = append(lines, fmt.Sprintf("%s user=%d action=%s entity=%s id=%d", entry.Timestamp.Format(time.RFC3339), entry.UserID, entry.Action, entry.EntityType, entry.EntityID))
 	}
-
-	// Возвращаем последние 100 строк
-	if len(lines) > 100 {
-		lines = lines[len(lines)-100:]
-	}
-	
-	// Разворачиваем, чтобы новые были сверху (как в обычном терминале снизу — тут сами решат)
-	// Для эффекта консоли лучше возвращать как есть, новые внизу
 	return lines, nil
 }

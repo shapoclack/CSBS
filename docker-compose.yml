@@ -36,8 +36,6 @@ services:
       # Авто-создание топиков, чтобы не возиться вручную
       KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
       ALLOW_PLAINTEXT_LISTENER: "yes"
-    ports:
-      - "9092:9092"
     volumes:
       - kafka-data:/bitnami/kafka
     healthcheck:
@@ -56,21 +54,25 @@ services:
       DB_HOST: postgres
       # Аналогично — внутри сети брокер доступен по имени сервиса
       KAFKA_BROKERS: kafka:9092
+      TRUSTED_PROXY_CIDRS: 172.29.83.10/32
     depends_on:
       postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   frontend:
     build: ./CSBS-FRONTEND
+    networks:
+      default:
+        ipv4_address: 172.29.83.10
     restart: unless-stopped
     depends_on:
       - backend
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
 
   postgres-backup:
     image: prodrigestivill/postgres-backup-local:16
@@ -98,3 +100,9 @@ services:
 volumes:
   postgres-data:
   kafka-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.83.0/24

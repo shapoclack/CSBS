@@ -29,7 +29,7 @@ func (h *AnalyticsHandler) Routes() http.Handler {
 func (h *AnalyticsHandler) getDashboard(w http.ResponseWriter, r *http.Request) {
 	data, err := h.service.GetDashboard()
 	if err != nil {
-		http.Error(w, "Не удалось собрать аналитику: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
