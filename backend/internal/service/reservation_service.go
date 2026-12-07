@@ -6,10 +6,15 @@ import (
 	"csbs/backend/pkg/kafka"
 	"csbs/backend/pkg/logger"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type ReservationService interface {
+	ManageOwn(id, userID, workspaceID, tariffID uint, start, end time.Time, cancel bool) error
+	ReviewOwn(id, userID uint, rating int, comment string) error
+	CheckIn(id, userID, workspaceID uint, start, end, now time.Time) (bool, error)
 	CreateReservation(userID, workspaceID, tariffID uint, startTime, endTime time.Time) (*models.Reservation, error)
 	GetUserReservations(userID uint) ([]models.Reservation, error)
 	GetAllReservations() ([]models.Reservation, error)
@@ -26,6 +31,30 @@ type reservationServiceImpl struct {
 
 func NewReservationService(repo repository.ReservationRepository, auditRepo repository.AuditRepository, producer *kafka.Producer) ReservationService {
 	return &reservationServiceImpl{repo: repo, auditRepo: auditRepo, producer: producer}
+}
+
+func (s *reservationServiceImpl) CheckIn(id, userID, workspaceID uint, start, end, now time.Time) (bool, error) {
+	return s.repo.CheckIn(id, userID, workspaceID, start, end, now)
+}
+
+func (s *reservationServiceImpl) ManageOwn(id, userID, workspaceID, tariffID uint, start, end time.Time, cancel bool) error {
+	if err := s.repo.ManageOwn(id, userID, workspaceID, tariffID, start, end, cancel); err != nil {
+		return err
+	}
+	s.auditRepo.Create(&models.AuditLog{UserID: userID, Action: "Update Reservation", EntityType: "Reservation", EntityID: id, Timestamp: time.Now()})
+	event := kafka.EventBookingUpdated
+	if cancel {
+		event = kafka.EventBookingCancelled
+	}
+	s.publishBookingEvent(event, id)
+	return nil
+}
+func (s *reservationServiceImpl) ReviewOwn(id, userID uint, rating int, comment string) error {
+	comment = strings.TrimSpace(comment)
+	if rating < 1 || rating > 5 || utf8.RuneCountInString(comment) > 2000 {
+		return errors.New("оценка должна быть от 1 до 5, отзыв — не более 2000 символов")
+	}
+	return s.repo.ReviewOwn(id, userID, rating, comment)
 }
 
 // loadBookingEvent дотягивает связанные сущности и собирает денормализованный

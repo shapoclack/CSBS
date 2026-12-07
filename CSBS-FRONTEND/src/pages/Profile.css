@@ -195,3 +195,9 @@
         grid-template-columns: 1fr;
     }
 }
+
+.reservation-actions { min-width: 180px; }
+.reservation-action-form { display: grid; gap: .6rem; min-width: 220px; }
+.reservation-action-form label { display: grid; gap: .25rem; }
+.reservation-action-form input, .reservation-action-form select, .reservation-action-form textarea { width: 100%; padding: .5rem; border-radius: 6px; }
+.reservation-action-form textarea { resize: vertical; }

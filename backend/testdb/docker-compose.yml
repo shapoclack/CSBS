@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: csbs_test
+      POSTGRES_PASSWORD: csbs_test
+      POSTGRES_DB: csbs_test
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - test-postgres:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U csbs_test -d csbs_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  test-postgres:

@@ -164,6 +164,7 @@ func main() {
 		r.Mount("/workspaces", workspaceHandler.Routes())
 		r.Mount("/users", userHandler.Routes())
 		r.Mount("/reservations", reservationHandler.Routes())
+		r.Post("/passes/verify", reservationHandler.VerifyPass)
 		r.Mount("/tariffs", tariffHandler.Routes())
 		r.Mount("/categories", categoryHandler.Routes())
 		r.Mount("/services", amenityHandler.Routes())

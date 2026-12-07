@@ -29,15 +29,57 @@ func TestSecurityPostgres(t *testing.T) {
 	if err = db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	loc := models.Location{Name: "test", Address: "test"}
-	db.Create(&loc)
-	category := models.WorkspaceCategory{Name: "test"}
-	db.Create(&category)
+	fixtureName := "test-" + time.Now().Format("20060102150405.000000000")
+	loc := models.Location{Name: fixtureName, Address: "test"}
+	if err = db.Create(&loc).Error; err != nil {
+		t.Fatal(err)
+	}
+	category := models.WorkspaceCategory{Name: fixtureName}
+	if err = db.Create(&category).Error; err != nil {
+		t.Fatal(err)
+	}
 	ws := models.Workspace{NameOrNumber: "test", LocationID: loc.ID, CategoryID: category.ID, Capacity: 1}
-	db.Create(&ws)
+	if err = db.Create(&ws).Error; err != nil {
+		t.Fatal(err)
+	}
 	tariff := models.Tariff{Name: "hour", LocationID: loc.ID, DurationMinutes: 60, Price: 100}
-	db.Create(&tariff)
+	if err = db.Create(&tariff).Error; err != nil {
+		t.Fatal(err)
+	}
 	repo := NewReservationRepository(db)
+	t.Run("self service ownership and reviews", func(t *testing.T) {
+		start := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+		booking := models.Reservation{UserID: user.ID, WorkspaceID: ws.ID, TariffID: tariff.ID, StartTime: start, EndTime: start.Add(time.Hour), Status: "подтверждено"}
+		if err := db.Create(&booking).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.ManageOwn(booking.ID, user.ID+100000, ws.ID, tariff.ID, start.Add(time.Hour), start.Add(2*time.Hour), false); err == nil {
+			t.Fatal("changed another user's booking")
+		}
+		if err := repo.ReviewOwn(booking.ID, user.ID, 5, "good"); err == nil {
+			t.Fatal("reviewed future booking")
+		}
+		if err := repo.ManageOwn(booking.ID, user.ID, ws.ID, tariff.ID, start.Add(time.Hour), start.Add(2*time.Hour), false); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.ManageOwn(booking.ID, user.ID, 0, 0, time.Time{}, time.Time{}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.ManageOwn(booking.ID, user.ID, 0, 0, time.Time{}, time.Time{}, true); err == nil {
+			t.Fatal("cancelled twice")
+		}
+		past := time.Now().Add(-2 * time.Hour)
+		visited := models.Reservation{UserID: user.ID, WorkspaceID: ws.ID, TariffID: tariff.ID, StartTime: past, EndTime: past.Add(time.Hour), Status: "подтверждено", CheckedInAt: &past}
+		if err := db.Create(&visited).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.ReviewOwn(visited.ID, user.ID, 5, "good"); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.ReviewOwn(visited.ID, user.ID, 1, "again"); err == nil {
+			t.Fatal("accepted duplicate review")
+		}
+	})
 	t.Run("concurrent bookings have exactly one winner", func(t *testing.T) {
 		var success atomic.Int32
 		var wg sync.WaitGroup

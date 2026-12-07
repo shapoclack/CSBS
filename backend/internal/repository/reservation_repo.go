@@ -6,9 +6,13 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ReservationRepository interface {
+	ManageOwn(id, userID, workspaceID, tariffID uint, start, end time.Time, cancel bool) error
+	ReviewOwn(id, userID uint, rating int, comment string) error
+	CheckIn(id, userID, workspaceID uint, start, end, now time.Time) (bool, error)
 	Create(reservation *models.Reservation) error
 	GetByID(id uint) (*models.Reservation, error)
 	GetByUserID(userID uint) ([]models.Reservation, error)
@@ -31,6 +35,12 @@ func NewReservationRepository(db *gorm.DB) ReservationRepository {
 }
 func (r *reservationRepositoryImpl) Create(reservation *models.Reservation) error {
 	return r.saveSafely(reservation, true)
+}
+
+// CheckIn validates the current reservation and records only the first entry atomically.
+func (r *reservationRepositoryImpl) CheckIn(id, userID, workspaceID uint, start, end, now time.Time) (bool, error) {
+	result := r.db.Model(&models.Reservation{}).Where("id = ? AND user_id = ? AND workspace_id = ? AND status = ? AND checked_in_at IS NULL AND start_time >= ? AND start_time < ? AND end_time >= ? AND end_time < ? AND start_time <= ? AND end_time > ?", id, userID, workspaceID, "подтверждено", start, start.Add(time.Second), end, end.Add(time.Second), now, now).Update("checked_in_at", now)
+	return result.RowsAffected == 1, result.Error
 }
 
 // GetByUserID — получить все бронирования пользователя
@@ -208,6 +218,60 @@ func (r *reservationRepositoryImpl) saveSafely(v *models.Reservation, create boo
 		if create {
 			return tx.Omit("User", "Workspace", "Tariff").Create(v).Error
 		}
-		return tx.Omit("User", "Workspace", "Tariff").Save(v).Error
+		return tx.Omit("User", "Workspace", "Tariff", "CheckedInAt", "ReviewRating", "ReviewComment").Save(v).Error
 	})
+}
+
+// ManageOwn serializes changes with other bookings on the destination workspace.
+func (r *reservationRepositoryImpl) ManageOwn(id, userID, workspaceID, tariffID uint, start, end time.Time, cancel bool) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var ws models.Workspace
+		if !cancel {
+			if workspaceID == 0 || tariffID == 0 || !start.After(time.Now()) || !end.After(start) {
+				return errors.New("укажите будущее время и корректный тариф")
+			}
+			if err := tx.Raw("SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL FOR UPDATE", workspaceID).Scan(&ws).Error; err != nil {
+				return err
+			}
+			if ws.ID == 0 || !ws.IsActive {
+				return errors.New("место недоступно")
+			}
+		}
+		var res models.Reservation
+		if err := tx.Set("gorm:query_option", "FOR UPDATE").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", id, userID).First(&res).Error; err != nil {
+			return errors.New("бронирование не найдено")
+		}
+		if res.Status != "подтверждено" || res.CheckedInAt != nil || !res.StartTime.After(time.Now()) {
+			return errors.New("изменить можно только предстоящую подтверждённую бронь")
+		}
+		if cancel {
+			return tx.Model(&res).Update("status", "отменено").Error
+		}
+		var tariff models.Tariff
+		if err := tx.First(&tariff, tariffID).Error; err != nil {
+			return errors.New("тариф не найден")
+		}
+		if tariff.LocationID != ws.LocationID || tariff.DurationMinutes <= 0 || end.Sub(start) != time.Duration(tariff.DurationMinutes)*time.Minute {
+			return errors.New("тариф не соответствует месту или длительности")
+		}
+		var count int64
+		if err := tx.Model(&models.Reservation{}).Where("workspace_id = ? AND start_time < ? AND end_time > ? AND status != ? AND id != ?", workspaceID, end, start, "отменено", id).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return errors.New("место занято на выбранное время")
+		}
+		return tx.Model(&res).Updates(map[string]interface{}{"workspace_id": workspaceID, "tariff_id": tariffID, "start_time": start, "end_time": end, "notified_24h": false, "notified_3h": false}).Error
+	})
+}
+
+func (r *reservationRepositoryImpl) ReviewOwn(id, userID uint, rating int, comment string) error {
+	result := r.db.Model(&models.Reservation{}).Where("id = ? AND user_id = ? AND status = ? AND checked_in_at IS NOT NULL AND end_time <= ? AND review_rating IS NULL", id, userID, "подтверждено", time.Now()).Updates(map[string]interface{}{"review_rating": rating, "review_comment": comment})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("отзыв доступен после завершённого посещения и может быть оставлен один раз")
+	}
+	return nil
 }

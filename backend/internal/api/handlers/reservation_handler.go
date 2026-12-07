@@ -30,6 +30,8 @@ func (h *ReservationHandler) Routes() http.Handler {
 	r.Get("/", h.getUserReservations)
 	r.Get("/availability", h.getAvailability)
 	r.Get("/{id}/pass", h.getPass)
+	r.Put("/{id}/manage", h.manageOwn)
+	r.Post("/{id}/review", h.reviewOwn)
 
 	// Админские роуты
 	r.With(middleware.RequireRole(models.RoleCoworkAdmin, models.RoleSystemAdmin)).

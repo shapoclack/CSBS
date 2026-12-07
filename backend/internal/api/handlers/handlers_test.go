@@ -66,6 +66,15 @@ type mockReservationService struct {
 	err          error
 }
 
+func (m *mockReservationService) ManageOwn(id, userID, workspaceID, tariffID uint, start, end time.Time, cancel bool) error {
+	return m.err
+}
+func (m *mockReservationService) ReviewOwn(id, userID uint, rating int, comment string) error {
+	return m.err
+}
+func (m *mockReservationService) CheckIn(id, userID, workspaceID uint, start, end, now time.Time) (bool, error) {
+	return true, m.err
+}
 func (m *mockReservationService) CreateReservation(userID, workspaceID, tariffID uint, s, e time.Time) (*models.Reservation, error) {
 	return m.reservation, m.err
 }

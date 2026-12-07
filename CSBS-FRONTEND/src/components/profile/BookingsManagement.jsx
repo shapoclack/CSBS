@@ -106,6 +106,8 @@ export default function BookingsManagement() {
                         <th>Время</th>
                         <th>Тариф</th>
                         <th>Статус</th>
+                        <th>Явка</th>
+                        <th>Отзыв</th>
                         <th>Действия</th>
                     </tr>
                 </thead>
@@ -123,6 +125,8 @@ export default function BookingsManagement() {
                                     {STATUS_LABELS[b.Status] || b.Status}
                                 </span>
                             </td>
+                            <td>{b.checked_in_at ? `Вход: ${new Date(b.checked_in_at).toLocaleString('ru-RU')}` : b.Status !== 'подтверждено' ? '—' : new Date(b.EndTime) <= new Date() ? 'Нет отметки' : 'Ожидается'}</td>
+                            <td>{b.review_rating ? <><strong>{b.review_rating} / 5</strong>{b.review_comment && <div>{b.review_comment}</div>}</> : '—'}</td>
                             <td>
                                 <div className="row-actions">
                                     <button className="btn-icon" title="Редактировать" onClick={() => setEditBooking(b)}><Edit size={15} /></button>
@@ -132,7 +136,7 @@ export default function BookingsManagement() {
                         </tr>
                     ))}
                     {filtered.length === 0 && (
-                        <tr><td colSpan="8" className="empty-state">Бронирования не найдены</td></tr>
+                        <tr><td colSpan="10" className="empty-state">Бронирования не найдены</td></tr>
                     )}
                 </tbody>
             </table>

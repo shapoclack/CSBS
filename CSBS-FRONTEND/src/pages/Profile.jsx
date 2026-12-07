@@ -10,6 +10,7 @@ import { apiService } from '../services/api';
 import './Profile.css';
 import '../components/profile/ProfileTabs.css';
 import ProfileLoadBoundary from '../components/profile/ProfileLoadBoundary';
+import ReservationActions from '../components/profile/ReservationActions';
 
 // Загружаем код вкладки или QR-окна только при первом открытии.
 const ReservationQrModal = lazy(() => import('../components/profile/ReservationQrModal'));
@@ -153,7 +154,9 @@ export default function Profile() {
                         <th>Дата конца</th>
                         <th>Тариф</th>
                         <th>Статус</th>
+                        <th>Явка</th>
                         <th>Пропуск</th>
+                        <th>Действия и отзыв</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -176,6 +179,7 @@ export default function Profile() {
                                     {res.Status || '—'}
                                 </span>
                             </td>
+                            <td>{res.checked_in_at ? `Вход: ${new Date(res.checked_in_at).toLocaleString('ru-RU')}` : res.Status !== 'подтверждено' ? '—' : new Date(res.EndTime).getTime() <= now ? 'Нет отметки' : 'Ожидается'}</td>
                             <td>
                                 {isActive ? (
                                     <button
@@ -190,11 +194,12 @@ export default function Profile() {
                                     <span className="text-muted" style={{ fontSize: '0.85rem' }}>—</span>
                                 )}
                             </td>
+                            <td><ReservationActions reservation={res} onChanged={async () => setReservations(await apiService.getReservations() || [])} /></td>
                         </tr>
                         );
                     }) : (
                         <tr>
-                            <td colSpan="6" className="empty-state">У вас пока нет бронирований.</td>
+                            <td colSpan="8" className="empty-state">У вас пока нет бронирований.</td>
                         </tr>
                     )}
                 </tbody>

@@ -179,6 +179,13 @@ export const apiService = {
         return this.fetchWithAuth(`/reservations/${id}/pass`);
     },
 
+    async manageOwnReservation(id, data) {
+        return this.fetchWithAuth(`/reservations/${id}/manage`, { method: 'PUT', body: JSON.stringify(data) });
+    },
+    async reviewReservation(id, data) {
+        return this.fetchWithAuth(`/reservations/${id}/review`, { method: 'POST', body: JSON.stringify(data) });
+    },
+
     // ── Analytics ──
     async getAnalyticsDashboard() {
         return this.fetchWithAuth('/analytics/dashboard');
